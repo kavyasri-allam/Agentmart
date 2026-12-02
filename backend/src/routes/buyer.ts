@@ -84,7 +84,7 @@ function listing(row: PropertyRow) {
     highlights: Array.isArray(p.highlights) ? p.highlights.filter((x: unknown) => typeof x === 'string').slice(0, 20) : [] };
 }
 
-export function createBuyerHandler(db: Database | undefined, options: { origins?: string[] } = {}) {
+export function createBuyerHandler(db: Database | undefined, options: { origins?: string[]; accountApi?: string } = {}) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url), origin = req.headers.get('origin');
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(url.hostname);
@@ -175,6 +175,37 @@ export function createBuyerHandler(db: Database | undefined, options: { origins?
         const fetchedAt = new Date(now).toISOString(), record = { lat, lon, radius, fetchedAt, source: result.source, places: result.places.slice(0, 400) };
         await database.prepare("INSERT INTO seller_records(id,workspace_id,kind,payload,version,created,updated) VALUES(?,?,'landmarks',?,1,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated").bind(cacheId, property!.workspace_id, JSON.stringify(record), fetchedAt, fetchedAt).run();
         return json({ places: record.places, source: record.source, fetchedAt, cached: false });
+      }
+      if (path === 'auth/account' && req.method === 'POST') {
+        // Lets a signed-in AgentMart buyer account use enquiries without a second sign-in. The account service vouches for the token;
+        // the buyer record is keyed by the account id (never by email), so nobody can claim another person's buyer data by registering their email.
+        await limit(`auth-ip:${req.headers.get('cf-connecting-ip') || 'local'}`, 50);
+        const b = await body(req), token = typeof b.accessToken === 'string' ? b.accessToken : '';
+        if (!options.accountApi) fail('Account sign-in is not available on this server.', 503);
+        if (!token || token.length > 4000) fail('Sign in to your AgentMart account again.', 401);
+        let account: { id?: string; email?: string; name?: string; role?: string } | undefined;
+        try {
+          const response = await fetch(`${options.accountApi}/auth/me`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000) });
+          if (response.status === 401) fail('Sign in to your AgentMart account again.', 401);
+          if (!response.ok) throw new Error('account service');
+          account = ((await response.json()) as { user?: typeof account }).user;
+        } catch (error) {
+          if ((error as { status?: number }).status) throw error;
+          fail('The account service did not answer. Try again.', 502);
+        }
+        if (!account?.id || !account.email) fail('Invalid account.', 401);
+        if (account!.role !== 'BUYER') fail('Seller accounts use Seller Studio.', 403);
+        const accountId = account!.id as string, email = (account!.email as string).toLowerCase().slice(0, 254), name = String(account!.name || email.split('@')[0]).slice(0, 100);
+        let linked = await database.prepare('SELECT id,email,name FROM buyer_users WHERE id=?').bind(accountId).first<User>();
+        if (!linked) {
+          const salt = random(), unusable = await passwordHash(random(), salt), created = new Date(now).toISOString();
+          const insert = (address: string) => database.prepare('INSERT OR IGNORE INTO buyer_users(id,email,name,password_hash,salt,created) VALUES(?,?,?,?,?,?)').bind(accountId, address, name, unusable, salt, created).run();
+          // If an older Buyer workspace account already uses this email, keep it separate and use a placeholder address.
+          if (!(await insert(email)).meta.changes) await insert(`${accountId}@accounts.agentmart.invalid`);
+          linked = await database.prepare('SELECT id,email,name FROM buyer_users WHERE id=?').bind(accountId).first<User>();
+        }
+        if (!linked) fail('Could not link your account.', 500);
+        return json(await issue(linked!));
       }
       const { user, hash } = await session();
       if (path === 'auth/me' && req.method === 'GET') return json({ user });

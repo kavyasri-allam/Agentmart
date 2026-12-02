@@ -7,15 +7,25 @@ import ts from 'typescript';
 
 const root = new URL('../', import.meta.url);
 const source = ['src/lib/access.ts', 'src/lib/constants.ts', '../frontend/shared/property-fields.ts', '../frontend/shared/landmarks.ts', 'src/lib/landmarks-server.ts', 'src/routes/buyer.ts', 'src/routes/workspace.ts', 'src/routes/research.ts'].map(file => readFileSync(new URL(file, root), 'utf8').replace(/^import .*\r?\n/gm, '')).join('\n');
-const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText + '\nexport default {fetch(request,env){const path=new URL(request.url).pathname;if(path==="/api/workspace"){const auth=async()=>request.headers.get("x-test-seller")?{userId:request.headers.get("x-test-seller"),email:"seller@example.test",displayName:"Test Seller"}:null;const handlers=createWorkspaceHandler(env,auth);return handlers[request.method](request);}if(path==="/api/research")return createResearchHandler(async()=>null)(request);return createBuyerHandler(env.DB)(request)}};';
+const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText + '\nexport default {fetch(request,env){const path=new URL(request.url).pathname;if(path==="/api/workspace"){const auth=async()=>request.headers.get("x-test-seller")?{userId:request.headers.get("x-test-seller"),email:"seller@example.test",displayName:"Test Seller"}:null;const handlers=createWorkspaceHandler(env,auth);return handlers[request.method](request);}if(path==="/api/research")return createResearchHandler(async()=>null)(request);return createBuyerHandler(env.DB,{accountApi:"https://account.test/api/v1"})(request)}};';
 const persist = fileURLToPath(new URL(`outputs/buyer-tests-${crypto.randomUUID()}/`, root));
 mkdirSync(persist, { recursive: true });
 // Stand-ins for the free public map services, so the tests never touch the internet.
 const upstream = { mode: 'ok', calls: [] };
 const overpassAnswer = { elements: [{ type: 'node', id: 1, lat: 16.5201, lon: 80.4601, tags: { amenity: 'school', name: 'Test school' } }, { type: 'node', id: 2, lat: 16.525, lon: 80.465, tags: { amenity: 'hospital', name: 'Test hospital' } }] };
 const mapDataAnswer = '<?xml version="1.0"?><osm version="0.6"><node id="900" lat="16.5205" lon="80.4605"><tag k="amenity" v="hospital"/><tag k="name" v="Mapped hospital"/></node></osm>';
+// Stand-in for the AgentMart account service: token "buyer-token-N" is a Buyer, "seller-token" a Seller, anything else is rejected.
+const accounts = {
+  'buyer-token-1': { id: 'acct-buyer-1', email: 'account.buyer@example.test', name: 'Account Buyer', role: 'BUYER' },
+  'buyer-token-clash': { id: 'acct-buyer-clash', email: 'one@example.test', name: 'Same Email Different Person', role: 'BUYER' },
+  'seller-token': { id: 'acct-seller-1', email: 'seller.account@example.test', name: 'Account Seller', role: 'SELLER' },
+};
 const outbound = async request => {
   const url = new URL(request.url);
+  if (url.hostname === 'account.test') {
+    const user = accounts[(request.headers.get('authorization') || '').replace(/^Bearer /, '')];
+    return user ? Response.json({ user }) : Response.json({ message: 'Unauthorized' }, { status: 401 });
+  }
   upstream.calls.push(url.hostname);
   if (upstream.mode === 'all-down' || (upstream.mode === 'overpass-down' && url.hostname !== 'api.openstreetmap.org')) return new Response('unavailable', { status: 503 });
   if (url.hostname === 'api.openstreetmap.org') return new Response(mapDataAnswer, { headers: { 'Content-Type': 'application/xml' } });
@@ -225,4 +235,35 @@ test('repeated login attempts are rate limited', async () => {
   let result;
   for (let i = 0; i < 11; i++) result = await call('auth/login', { method: 'POST', body: { email: 'rate@example.test', password: credentials.password } });
   assert.equal(result.status, 429); assert.equal(result.headers.get('retry-after'), '900');
+});
+
+test('a signed-in AgentMart buyer account gets a buyer session and can send enquiries', async () => {
+  const linked = await call('auth/account', { method: 'POST', body: { accessToken: 'buyer-token-1' } });
+  assert.equal(linked.status, 200);
+  assert.ok(linked.data.token); assert.equal(linked.data.user.id, 'acct-buyer-1'); assert.equal(linked.data.user.email, 'account.buyer@example.test');
+  assert.equal((await call('auth/me', { token: linked.data.token })).status, 200);
+  const sent = await call('enquiries', { method: 'POST', token: linked.data.token, body: { propertyId: 'public-one', message: 'Hi, may I know more about this?', requestId: 'account-request-1' } });
+  assert.equal(sent.status, 201);
+  const row = await db.prepare('SELECT * FROM seller_records WHERE id=?').bind(sent.data.id).first();
+  const enquiry = JSON.parse(row.payload);
+  assert.equal(row.workspace_id, 'seller-one'); assert.equal(enquiry.name, 'Account Buyer'); assert.equal(enquiry.email, 'account.buyer@example.test'); assert.equal(enquiry.buyerMessage, 'Hi, may I know more about this?');
+  const again = await call('auth/account', { method: 'POST', body: { accessToken: 'buyer-token-1' } });
+  assert.equal(again.data.user.id, 'acct-buyer-1');
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM buyer_users WHERE id='acct-buyer-1'").first()).n, 1);
+});
+test('account linking rejects unknown tokens, seller accounts and missing tokens', async () => {
+  assert.equal((await call('auth/account', { method: 'POST', body: { accessToken: 'not-a-real-token' } })).status, 401);
+  assert.equal((await call('auth/account', { method: 'POST', body: { accessToken: 'seller-token' } })).status, 403);
+  assert.equal((await call('auth/account', { method: 'POST', body: {} })).status, 401);
+});
+test('an account whose email matches an older buyer account never gets the older accounts data', async () => {
+  const olderBefore = (await db.prepare('SELECT COUNT(*) AS n FROM buyer_enquiries WHERE buyer_id=?').bind(account.user.id).first()).n;
+  const linked = await call('auth/account', { method: 'POST', body: { accessToken: 'buyer-token-clash' } });
+  assert.equal(linked.status, 200);
+  assert.equal(linked.data.user.id, 'acct-buyer-clash');
+  assert.notEqual(linked.data.user.id, account.user.id);
+  assert.equal((await call('enquiries', { token: linked.data.token })).data.enquiries.length, 0);
+  assert.match(linked.data.user.email, /@accounts\.agentmart\.invalid$/);
+  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM buyer_enquiries WHERE buyer_id=?").bind(account.user.id).first()).n, olderBefore);
+  assert.equal((await db.prepare("SELECT id FROM buyer_users WHERE email='one@example.test'").first()).id, account.user.id);
 });

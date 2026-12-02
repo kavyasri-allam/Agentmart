@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { listings as samples, type BuyerListing } from './data/listings';
 import { ApiError, buyerApi, publishedListings, type BuyerEnquiry, type BuyerSession } from './api';
 import { sessionStorage } from './session-storage';
+import { useAuth } from './auth/AuthProvider';
 
 type Draft = { id: string; propertyId: string; message: string; created: string };
 type Data = { saved: string[]; compared: string[]; drafts: Draft[] };
@@ -53,11 +54,30 @@ export function BuyerProvider({ children }: { children: ReactNode }) {
         } catch { setNotice('Device demo data could not be read.'); }
       }
       if (savedSession) {
-        try { const saved = JSON.parse(savedSession); if (typeof saved.token === 'string' && saved.user?.id && saved.expires > Date.now()) { setSession(saved); setLive(true); } } catch { /* Ignore invalid cached session. */ }
+        try { const saved = JSON.parse(savedSession); if (typeof saved.token === 'string' && saved.user?.id && saved.expires > Date.now()) { viaAccount.current = saved.viaAccount === true; setSession(saved); setLive(true); } } catch { /* Ignore invalid cached session. */ }
       }
     }).catch(() => { if (active) setNotice('Device storage could not be loaded.'); }).finally(() => { if (active) setHydrated(true); });
     return () => { active = false; };
   }, []);
+
+  const account = useAuth(), linkedFor = useRef(''), viaAccount = useRef(false);
+  // A signed-in AgentMart buyer account gets a buyer session automatically, so enquiries work without a second sign-in.
+  useEffect(() => {
+    const acct = account.session;
+    if (!hydrated || account.restoring || session || !acct || acct.user.role !== 'BUYER' || linkedFor.current === acct.user.id) return;
+    linkedFor.current = acct.user.id;
+    void buyerApi<BuyerSession>('auth/account', { method: 'POST', body: { accessToken: acct.accessToken } }).then(async next => {
+      viaAccount.current = true;
+      try { await sessionStorage.set(JSON.stringify({ ...next, viaAccount: true })); } catch { /* The session still works until the page closes. */ }
+      generation.current++; setReady(false); setSession(next); setLive(true);
+    }).catch(() => { /* Enquiries stay unavailable; the property page explains how to sign in. */ });
+  }, [account.session, account.restoring, hydrated, session]);
+  useEffect(() => {
+    if (!hydrated || account.restoring || account.session || !session || !viaAccount.current) return;
+    viaAccount.current = false; linkedFor.current = '';
+    void signOut().catch(() => { /* Cleared locally on the next start. */ });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account.session, account.restoring, hydrated, session]);
 
   const refresh = useCallback(async () => {
     const current = ++generation.current;
