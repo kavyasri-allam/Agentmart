@@ -1,5 +1,10 @@
 // LegiScore client: Encumbrance Certificate (EC) searches for Andhra Pradesh. The API key stays on the server.
-const base = 'https://legiscore.in/api/v1';
+// LEGISCORE_API_URL in .env can override the address. It is read when used, and must be https because the API key is sent to it.
+const defaultBase = 'https://legiscore.in/api/v1';
+function baseUrl() {
+  const value = process.env.LEGISCORE_API_URL?.trim().replace(/\/+$/, '');
+  return value && value.startsWith('https://') ? value : defaultBase;
+}
 
 export type SroOption = { value: string; label: string; sro_name: string; sro_code: string; full_name: string };
 export type EcInput = { sro: { sro_name: string; sro_code: string; full_name: string }; docNo: string; year: string; applicantName?: string };
@@ -7,7 +12,7 @@ export type EcInput = { sro: { sro_name: string; sro_code: string; full_name: st
 async function call(path: string, key: string, init: RequestInit = {}): Promise<{ status: number; data: any }> {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 20000);
   try {
-    const response = await fetch(base + path, { ...init, signal: controller.signal, redirect: 'manual', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers || {}) } });
+    const response = await fetch(baseUrl() + path, { ...init, signal: controller.signal, redirect: 'manual', headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers || {}) } });
     if (response.status >= 300 && response.status < 400) return { status: response.status, data: { location: response.headers.get('location') } };
     const data = await response.json().catch(() => ({}));
     return { status: response.status, data };

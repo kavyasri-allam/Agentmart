@@ -4,7 +4,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-n
 import Svg, { Polygon } from 'react-native-svg';
 import { AppText as Text } from './AppText';
 import type { BuyerListing } from './data/listings';
-import { categoryInfo, distanceText, landmarksAround, streetViewUrl, plotBoundary, radii, type LandmarkServer, type Place, type Radius } from './nearby';
+import { categoryInfo, distanceText, landmarksAround, streetViewPanoUrl, streetViewUrl, plotBoundary, radii, type LandmarkServer, type Place, type Radius } from './nearby';
 import NearbyMap from './NearbyMap';
 import { sellerAddress } from './seller/config';
 import { colors, styles as s } from './theme';
@@ -76,11 +76,15 @@ function NearbyResults({ propertyId, latitude, longitude, radius, retry }: { pro
         <Text style={s.subtitle}>{places.length ? `${places.length} landmark${places.length === 1 ? '' : 's'} within ${radius / 1000} km` : `No mapped landmarks found within ${radius / 1000} km. Try a larger distance.`}</Text>
         {places.length > 0 && <View style={st.row}>{['All', ...groups.keys()].map(label => <Pressable key={label} accessibilityRole="button" accessibilityState={{ selected: category === label }} onPress={() => setCategory(label)} style={[s.chip, category === label && s.chipActive]}><Text style={[s.chipText, category === label && s.chipTextActive]}>{label === 'All' ? `All (${places.length})` : `${label} (${groups.get(label)})`}</Text></Pressable>)}</View>}
         {shown.length > 0 && <NearbyMap latitude={latitude} longitude={longitude} radius={radius} places={shown} selectedId={selected} onSelect={setSelected} />}
-        {shown.slice(0, 150).map(place => <Pressable key={place.id} accessibilityRole="link" accessibilityLabel={`${place.name}, ${distanceText(place.distanceM)}. Open in Google Maps`} onPress={() => { void Linking.openURL(streetViewUrl(place)); }} style={st.place}>
-          <View style={st.icon}><Ionicons name={categoryInfo(place.category).icon as 'school-outline'} size={19} color={colors.green} /></View>
-          <View style={{ flex: 1 }}><Text style={st.name}>{place.name}</Text><Text style={s.location}>{categoryInfo(place.category).label.replace(/s$/, '')}</Text></View>
-          <Text style={st.distance}>{distanceText(place.distanceM)}</Text>
-        </Pressable>)}
+        {shown.slice(0, 150).map(place => <View key={place.id} style={st.place}>
+          <Pressable accessibilityRole="link" accessibilityLabel={`${place.name}, ${distanceText(place.distanceM)}. Open in Google Maps`} onPress={() => { void Linking.openURL(streetViewUrl(place)).catch(() => undefined); }} style={st.placeMain}>
+            <View style={st.icon}><Ionicons name={categoryInfo(place.category).icon as 'school-outline'} size={19} color={colors.green} /></View>
+            <View style={{ flex: 1 }}><Text style={st.name}>{place.name}</Text><Text style={s.location}>{categoryInfo(place.category).label.replace(/s$/, '')} · {distanceText(place.distanceM)} · Google Maps</Text></View>
+          </Pressable>
+          <Pressable accessibilityRole="link" accessibilityLabel={`Open Street View of ${place.name}`} onPress={() => { void Linking.openURL(streetViewPanoUrl(place)).catch(() => undefined); }} style={st.streetView}>
+            <Ionicons name="walk-outline" size={16} color={colors.green} /><Text style={st.streetViewText}>Street View</Text>
+          </Pressable>
+        </View>)}
         {shown.length > 150 && <Text style={s.location}>Showing the nearest 150. Choose a category to narrow the list.</Text>}
         {places.length > 0 && <Text style={s.location}>Landmarks come from OpenStreetMap community data. Completeness and opening status are not verified.</Text>}
       </>}
@@ -93,7 +97,10 @@ const st = StyleSheet.create({
   center: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
   error: { gap: 10, backgroundColor: '#fdf0f0', borderRadius: 10, padding: 12 },
   errorText: { color: '#9b2c2c', fontSize: 14, lineHeight: 20 },
-  place: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.line },
+  place: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 52, paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.line },
+  placeMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  streetView: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 10, borderRadius: 18, backgroundColor: colors.soft },
+  streetViewText: { color: colors.green, fontSize: 13, fontWeight: '700' },
   icon: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.soft, alignItems: 'center', justifyContent: 'center' },
   name: { color: colors.ink, fontSize: 15, fontWeight: '600' },
   distance: { color: colors.green, fontSize: 14, fontWeight: '700' },

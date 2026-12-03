@@ -18,7 +18,7 @@ await page.goto(base+'/signin-with-chatgpt?return_to=%2F');await page.getByRole(
 const req=async body=>{const r=await page.request.post(base+'/api/workspace',{data:body});return {status:r.status(),data:await r.json()}};
 const ws=await (await page.request.get(base+'/api/workspace')).json();assert.equal(ws.user.role,'owner');
 assert.equal((await page.request.post(base+'/api/workspace',{headers:{origin:'https://other.invalid'},data:{action:'rename',name:'Forged'}})).status(),403);
-const p={title:'QA property',type:'Plot',purpose:'Sale',price:7200000,area:267,unit:'sq yd',city:'Amaravati',village:'Thullur',status:'Available',assignedTo:ws.user.userId,insights:{}};
+const p={title:'QA property',type:'Plot',purpose:'Sale',price:7200000,area:267,unit:'sq yd',city:'Amaravati',village:'Thullur',district:'Guntur',mandal:'Thullur',lat:16.5,lon:80.5,geoConfirmed:true,status:'Available',assignedTo:ws.user.userId,insights:{lengthM:20,widthM:12,landUse:'Residential',roadStatus:'Tar road',ownership:'Freehold'}};
 const made=await req({action:'save',kind:'property',data:p});assert.equal(made.status,200);const pid=made.data.id;
 assert.equal((await req({action:'publish',id:pid,version:1,published:true,authorized:false})).status,400);
 assert.equal((await req({action:'publish',id:pid,version:1,published:true,authorized:true})).status,200);

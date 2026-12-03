@@ -13,13 +13,15 @@ export type Radius = (typeof radii)[number];
 export type Place = { id: string; name: string; category: string; lat: number; lon: number; distanceM: number };
 // Opens Google Maps on the place's exact coordinates: pin, place card and the Street View thumbnail (tap it for the panorama).
 export const streetViewUrl = (place: Pick<Place, 'lat' | 'lon'>) => `https://www.google.com/maps/place/${place.lat},${place.lon}/@${place.lat},${place.lon},18z`;
+// Opens Google Maps directly in Street View (panorama) at the place's position.
+export const streetViewPanoUrl = (place: Pick<Place, 'lat' | 'lon'>) => `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${place.lat},${place.lon}`;
 
 export const categories: Record<string, { label: string; icon: string }> = {
   school: { label: 'Schools', icon: 'school-outline' }, college: { label: 'Colleges', icon: 'school-outline' }, university: { label: 'Universities', icon: 'school-outline' },
   kindergarten: { label: 'Schools', icon: 'school-outline' },
   hospital: { label: 'Hospitals', icon: 'medkit-outline' }, clinic: { label: 'Clinics', icon: 'medkit-outline' }, pharmacy: { label: 'Pharmacies', icon: 'medical-outline' },
   bank: { label: 'Banks', icon: 'card-outline' }, bus_station: { label: 'Bus stations', icon: 'bus-outline' }, bus_stop: { label: 'Bus stops', icon: 'bus-outline' },
-  railway_station: { label: 'Railway stations', icon: 'train-outline' }, place_of_worship: { label: 'Places of worship', icon: 'sparkles-outline' },
+  railway_station: { label: 'Railway stations', icon: 'train-outline' }, place_of_worship: { label: 'Temples & worship', icon: 'sparkles-outline' },
   marketplace: { label: 'Markets', icon: 'basket-outline' }, supermarket: { label: 'Supermarkets', icon: 'cart-outline' }, mall: { label: 'Malls', icon: 'bag-outline' },
   police: { label: 'Police stations', icon: 'shield-outline' }, fuel: { label: 'Fuel stations', icon: 'car-outline' }, park: { label: 'Parks', icon: 'leaf-outline' },
   library: { label: 'Libraries', icon: 'library-outline' }, cinema: { label: 'Cinemas', icon: 'film-outline' },
@@ -107,7 +109,7 @@ async function photonAround(lat: number, lon: number, radius: number, outer?: Ab
 export type LandmarkServer = { base: string; propertyId: string };
 
 // "Pharmacies" -> "pharmacy", "Libraries" -> "library", "Places of worship" -> "place of worship", "Bus stops" -> "bus stop".
-const unnamed = (category: string) => `Unnamed ${categoryInfo(category).label.toLowerCase().replace(/^places of /, 'place of ').replace(/ies$/, 'y').replace(/s$/, '')}`;
+const unnamed = (category: string) => `Unnamed ${(category === 'place_of_worship' ? 'places of worship' : categoryInfo(category).label.toLowerCase()).replace(/^places of /, 'place of ').replace(/ies$/, 'y').replace(/s$/, '')}`;
 const sensible = (value: unknown): value is Place => {
   const place = value as Place;
   return !!place && typeof place.id === 'string' && place.id.length <= 60 && typeof place.name === 'string' && typeof place.category === 'string'
