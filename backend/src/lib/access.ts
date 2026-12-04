@@ -1,4 +1,4 @@
-import { propertyDetailLabels, requiredDetailsFor } from '../../../frontend/shared/property-fields.ts';
+import { propertyDetailLabels, requiredDetailsFor } from '../../../frontend/shared/property-fields';
 export function isAdmin(role:string){return role==='owner'||role==='manager'}
 export function canWrite(role:string){return isAdmin(role)||role==='agent'}
 export function canSee(role:string,userId:string,item:any,properties:any[]){if(role!=='agent')return true;if(item.kind==='branch'||item.kind==='reference')return true;if(item.kind==='property'||item.kind==='enquiry'||item.kind==='visit')return item.assignedTo===userId;if(item.kind==='document')return properties.some(p=>p.id===item.propertyId&&p.assignedTo===userId);return false}
